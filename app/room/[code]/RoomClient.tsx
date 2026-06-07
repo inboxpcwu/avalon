@@ -13,6 +13,7 @@ import EndgameUI from "@/components/EndgameUI";
 export default function RoomClient({ initialRoom }: { initialRoom: any }) {
   const [session, setSession] = useState<any>(null);
   const [player, setPlayer] = useState<any>(null);
+  const [room, setRoom] = useState<any>(initialRoom);
   const [loading, setLoading] = useState(true);
   const supabase = createClient();
 
@@ -47,6 +48,41 @@ export default function RoomClient({ initialRoom }: { initialRoom: any }) {
     init();
   }, [initialRoom.id, supabase]);
 
+  // Poll for room and player updates every 2 seconds
+  useEffect(() => {
+    const interval = setInterval(async () => {
+      // Fetch updated room data
+      const { data: updatedRoom } = await supabase
+        .from("rooms")
+        .select("*")
+        .eq("id", initialRoom.id)
+        .single();
+      
+      if (updatedRoom) {
+        setRoom(updatedRoom);
+        // If room status changed from lobby, let the component re-render to show appropriate UI
+        if (updatedRoom.status !== initialRoom.status && updatedRoom.status !== 'lobby') {
+          window.location.reload();
+        }
+      }
+
+      // Fetch updated player data if player exists
+      if (player) {
+        const { data: updatedPlayer } = await supabase
+          .from("players")
+          .select("*")
+          .eq("id", player.id)
+          .single();
+        
+        if (updatedPlayer) {
+          setPlayer(updatedPlayer);
+        }
+      }
+    }, 2000); // Poll every 2 seconds
+
+    return () => clearInterval(interval);
+  }, [player, initialRoom.id, supabase]);
+
   if (loading) {
     return (
       <div className="flex-1 flex flex-col items-center justify-center pt-20">
@@ -57,24 +93,24 @@ export default function RoomClient({ initialRoom }: { initialRoom: any }) {
   }
 
   if (!player) {
-    return <JoinForm room={initialRoom} />;
+    return <JoinForm room={room} />;
   }
 
-  if (initialRoom.status === 'lobby') {
-    return <LobbyUI initialRoom={initialRoom} currentPlayer={player} />;
+  if (room.status === 'lobby') {
+    return <LobbyUI initialRoom={room} currentPlayer={player} />;
   }
   
-  if (initialRoom.status === 'night_phase') {
-    return <NightPhaseUI initialRoom={initialRoom} currentPlayer={player} />;
+  if (room.status === 'night_phase') {
+    return <NightPhaseUI initialRoom={room} currentPlayer={player} />;
   }
   
-  if (initialRoom.status === 'assassination') {
-    return <AssassinationUI initialRoom={initialRoom} currentPlayer={player} />;
+  if (room.status === 'assassination') {
+    return <AssassinationUI initialRoom={room} currentPlayer={player} />;
   }
 
-  if (initialRoom.status === 'finished') {
-    return <EndgameUI initialRoom={initialRoom} currentPlayer={player} />;
+  if (room.status === 'finished') {
+    return <EndgameUI initialRoom={room} currentPlayer={player} />;
   }
 
-  return <ActiveGameUI initialRoom={initialRoom} currentPlayer={player} />;
+  return <ActiveGameUI initialRoom={room} currentPlayer={player} />;
 }

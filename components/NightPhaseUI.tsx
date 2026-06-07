@@ -51,6 +51,26 @@ export default function NightPhaseUI({ initialRoom, currentPlayer }: { initialRo
     }
   }, [isHost, room.night_step, room.id]);
 
+  // Poll for room updates every 2 seconds
+  useEffect(() => {
+    const interval = setInterval(async () => {
+      const { data: updatedRoom } = await supabase
+        .from('rooms')
+        .select('*')
+        .eq('id', room.id)
+        .single();
+      
+      if (updatedRoom) {
+        setRoom(updatedRoom);
+        if (updatedRoom.status === 'active') {
+          window.location.reload();
+        }
+      }
+    }, 2000);
+
+    return () => clearInterval(interval);
+  }, [room.id, supabase]);
+
   useEffect(() => {
     const sub = supabase.channel('night_room')
       .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'rooms', filter: `id=eq.${room.id}` }, (payload) => {
@@ -119,7 +139,7 @@ export default function NightPhaseUI({ initialRoom, currentPlayer }: { initialRo
              <Eye className="w-24 h-24 mx-auto text-red-600 animate-pulse drop-shadow-[0_0_20px_rgba(220,38,38,0.5)]" />
           )}
 
-          <h2 className="text-4xl md:text-5xl font-black uppercase tracking-tight leading-tight text-neutral-200 min-h-[120px]">
+          <h2 className="text-4xl md:text-5xl font-black uppercase tracking-tight leading-tight text-neutral-200 min-h-32">
             {getPrompt()}
           </h2>
 

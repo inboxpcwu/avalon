@@ -32,6 +32,44 @@ export default function ActiveGameUI({ initialRoom, currentPlayer }: { initialRo
     load();
   }, [room.id, room.current_quest, currentPlayer.id, supabase]);
 
+  // Poll for updates every 2 seconds
+  useEffect(() => {
+    const interval = setInterval(async () => {
+      const { data: updatedRoom } = await supabase
+        .from('rooms')
+        .select('*')
+        .eq('id', initialRoom.id)
+        .single();
+      
+      if (updatedRoom) {
+        setRoom(updatedRoom);
+      }
+
+      const { data: updatedPlayers } = await supabase
+        .from('players')
+        .select('*')
+        .eq('room_id', initialRoom.id)
+        .order('seat_order', { ascending: true });
+      
+      if (updatedPlayers) {
+        setPlayers(updatedPlayers);
+      }
+
+      const { data: updatedQuest } = await supabase
+        .from('quests')
+        .select('*')
+        .eq('room_id', initialRoom.id)
+        .eq('quest_number', room.current_quest)
+        .single();
+      
+      if (updatedQuest) {
+        setQuest(updatedQuest);
+      }
+    }, 2000);
+
+    return () => clearInterval(interval);
+  }, [room.current_quest, initialRoom.id, supabase]);
+
   useEffect(() => {
     const roomSub = supabase.channel('active_room')
       .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'rooms', filter: `id=eq.${room.id}` }, (payload) => {

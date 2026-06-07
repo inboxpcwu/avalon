@@ -12,6 +12,7 @@ export default function VotingUI({ room, quest, players, currentPlayer }: any) {
   const [members, setMembers] = useState<any[]>([]);
   const [votes, setVotes] = useState<any[]>([]);
   const [myVote, setMyVote] = useState<string | null>(null);
+  const [optimisticVote, setOptimisticVote] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [voting, setVoting] = useState(false);
   const supabase = createClient();
@@ -49,7 +50,10 @@ export default function VotingUI({ room, quest, players, currentPlayer }: any) {
           if (data) {
              setVotes(data);
              const mv = data.find(x => x.player_id === currentPlayer.id);
-             if (mv) setMyVote(mv.vote);
+             if (mv) {
+               setMyVote(mv.vote);
+               setOptimisticVote(null);
+             }
           }
         });
       })
@@ -57,23 +61,55 @@ export default function VotingUI({ room, quest, players, currentPlayer }: any) {
     return () => { supabase.removeChannel(sub); };
   }, [proposal?.id, currentPlayer.id, supabase]);
 
+  // Poll for vote updates every 2 seconds
+  useEffect(() => {
+    if (!proposal) return;
+    
+    const interval = setInterval(async () => {
+      const { data: v } = await supabase.from('votes').select('*').eq('proposal_id', proposal.id);
+      if (v) {
+        setVotes(v);
+        const mv = v.find(x => x.player_id === currentPlayer.id);
+        if (mv) {
+          setMyVote(mv.vote);
+          setOptimisticVote(null);
+        }
+      }
+    }, 2000);
+
+    return () => clearInterval(interval);
+  }, [proposal?.id, currentPlayer.id, supabase]);
+
   const submitVote = async (voteType: string) => {
-    if (myVote) return;
-    setVoting(true);
-    const res = await fetch('/api/game/submit-vote', {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ roomId: room.id, vote: voteType })
-    });
-    if (!res.ok) {
-       alert("Failed to submit vote");
-       setVoting(false);
+    if (myVote || optimisticVote || voting) return;
+    
+    try {
+      setVoting(true);
+      setOptimisticVote(voteType);
+      
+      const res = await fetch('/api/game/submit-vote', {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ roomId: room.id, vote: voteType })
+      });
+      
+      if (!res.ok) {
+        setOptimisticVote(null);
+        const data = await res.json();
+        alert("Failed to submit vote: " + (data.error || "Unknown error"));
+      }
+    } catch (err) {
+      setOptimisticVote(null);
+      alert("Failed to submit vote. Please try again.");
+    } finally {
+      setVoting(false);
     }
   };
 
   if (loading || !proposal) return <div className="text-center py-20"><Loader2 className="animate-spin text-red-500 mx-auto w-10 h-10" /></div>;
 
   const leader = players.find((p:any) => p.id === proposal.leader_id);
+  const displayVote = optimisticVote || myVote;
 
   return (
     <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} className="max-w-4xl mx-auto py-12 space-y-8">
@@ -96,25 +132,27 @@ export default function VotingUI({ room, quest, players, currentPlayer }: any) {
       <div className="grid grid-cols-2 gap-6 max-w-lg mx-auto">
         <button
           onClick={() => submitVote('approve')}
-          disabled={!!myVote || voting || quest.votes_revealed}
+          disabled={!!displayVote || voting || quest.votes_revealed}
           className={cn(
             "p-8 rounded-2xl flex flex-col items-center gap-4 font-black text-2xl uppercase transition-all shadow-2xl",
-            myVote === 'approve' ? "bg-blue-600 border-blue-400 border-4" : "bg-neutral-900 hover:bg-neutral-800 border-2 border-neutral-700",
-            (myVote && myVote !== 'approve') && "opacity-30 scale-95"
+            displayVote === 'approve' ? "bg-blue-600 border-blue-400 border-4" : "bg-neutral-900 hover:bg-neutral-800 border-2 border-neutral-700",
+            (displayVote && displayVote !== 'approve') && "opacity-30 scale-95"
           )}
         >
-          <Check className="w-12 h-12" /> {t.approve}
+          {voting && displayVote === 'approve' ? <Loader2 className="w-8 h-8 animate-spin" /> : <Check className="w-12 h-12" />}
+          {t.approve}
         </button>
         <button
           onClick={() => submitVote('reject')}
-          disabled={!!myVote || voting || quest.votes_revealed}
+          disabled={!!displayVote || voting || quest.votes_revealed}
           className={cn(
             "p-8 rounded-2xl flex flex-col items-center gap-4 font-black text-2xl uppercase transition-all shadow-2xl",
-            myVote === 'reject' ? "bg-red-600 border-red-400 border-4" : "bg-neutral-900 hover:bg-neutral-800 border-2 border-neutral-700",
-            (myVote && myVote !== 'reject') && "opacity-30 scale-95"
+            displayVote === 'reject' ? "bg-red-600 border-red-400 border-4" : "bg-neutral-900 hover:bg-neutral-800 border-2 border-neutral-700",
+            (displayVote && displayVote !== 'reject') && "opacity-30 scale-95"
           )}
         >
-          <X className="w-12 h-12" /> {t.reject}
+          {voting && displayVote === 'reject' ? <Loader2 className="w-8 h-8 animate-spin" /> : <X className="w-12 h-12" />}
+          {t.reject}
         </button>
       </div>
       

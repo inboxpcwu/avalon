@@ -13,6 +13,7 @@ export default function QuestActionUI({ room, quest, players, currentPlayer }: a
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [myCard, setMyCard] = useState<string | null>(null);
+  const [optimisticCard, setOptimisticCard] = useState<string | null>(null);
   const supabase = createClient();
   const { t } = useLanguage();
 
@@ -33,32 +34,65 @@ export default function QuestActionUI({ room, quest, players, currentPlayer }: a
     }
     load();
   }, [quest.id, currentPlayer.id, supabase]);
+
+  // Poll for quest result updates every 2 seconds
+  useEffect(() => {
+    const interval = setInterval(async () => {
+      const { data: updatedQuest } = await supabase
+        .from('quests')
+        .select('*')
+        .eq('id', quest.id)
+        .single();
+      
+      if (updatedQuest && updatedQuest.result_revealed) {
+        window.location.reload();
+      }
+    }, 2000);
+
+    return () => clearInterval(interval);
+  }, [quest.id, supabase]);
   
   if (loading || !secret) {
      return <div className="text-center p-20"><Loader2 className="w-10 h-10 animate-spin mx-auto text-red-500" /></div>;
   }
 
   const submitCard = async (card: string) => {
-    if (submitting || myCard) return;
+    if (submitting || myCard || optimisticCard) return;
     if (secret.allegiance === 'good' && card === 'fail') {
       alert("Good players cannot play FAIL cards!");
       return;
     }
 
-    setSubmitting(true);
-    const res = await fetch("/api/game/submit-card", {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ roomId: room.id, card })
-    });
-    
-    if (res.ok) setMyCard(card);
-    else { alert("Failed to submit card!"); setSubmitting(false); }
+    try {
+      setSubmitting(true);
+      setOptimisticCard(card);
+      
+      const res = await fetch("/api/game/submit-card", {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ roomId: room.id, card })
+      });
+      
+      if (res.ok) {
+        setMyCard(card);
+        setOptimisticCard(null);
+      } else {
+        setOptimisticCard(null);
+        const data = await res.json();
+        alert("Failed to submit card: " + (data.error || "Unknown error"));
+      }
+    } catch (err) {
+      setOptimisticCard(null);
+      alert("Failed to submit card!");
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   const isSuccess = quest.status === 'success';
   const isFailed = quest.status === 'fail';
   const requiresTwo = quest.required_fails > 1;
+  const displayCard = optimisticCard || myCard;
 
   if (quest.result_revealed) {
     return (
@@ -111,29 +145,29 @@ export default function QuestActionUI({ room, quest, players, currentPlayer }: a
           <div className="grid grid-cols-2 gap-6">
             <button
               onClick={() => submitCard('success')}
-              disabled={!!myCard || submitting}
+              disabled={!!displayCard || submitting}
               className={cn(
                 "p-10 rounded-3xl flex flex-col items-center gap-4 font-black transition-all shadow-2xl",
-                myCard === 'success' ? "bg-blue-600 text-white border-blue-400 border-[6px]" : "bg-blue-950/20 text-blue-300 hover:bg-blue-900/40 border border-blue-900/50",
-                (myCard && myCard !== 'success') && "opacity-30 scale-95"
+                displayCard === 'success' ? "bg-blue-600 text-white border-blue-400 border-[6px]" : "bg-blue-950/20 text-blue-300 hover:bg-blue-900/40 border border-blue-900/50",
+                (displayCard && displayCard !== 'success') && "opacity-30 scale-95"
               )}
             >
-              <CheckCircle2 className="w-16 h-16 drop-shadow-md" /> 
+              {submitting && displayCard === 'success' ? <Loader2 className="w-12 h-12 animate-spin" /> : <CheckCircle2 className="w-16 h-16 drop-shadow-md" />}
               <span className="text-2xl uppercase tracking-widest">{t.success}</span>
             </button>
 
             <button
               onClick={() => submitCard('fail')}
-              disabled={!!myCard || submitting || secret.allegiance === 'good'}
+              disabled={!!displayCard || submitting || secret.allegiance === 'good'}
               className={cn(
                 "p-10 rounded-3xl flex flex-col items-center gap-4 font-black transition-all shadow-2xl",
-                myCard === 'fail' ? "bg-red-600 text-white border-red-400 border-[6px]" : "bg-red-950/20 text-red-300 hover:bg-red-900/40 border border-red-900/50",
-                (myCard && myCard !== 'fail') && "opacity-30 scale-95",
+                displayCard === 'fail' ? "bg-red-600 text-white border-red-400 border-[6px]" : "bg-red-950/20 text-red-300 hover:bg-red-900/40 border border-red-900/50",
+                (displayCard && displayCard !== 'fail') && "opacity-30 scale-95",
                 secret.allegiance === 'good' && "grayscale opacity-50 cursor-not-allowed"
               )}
               title={secret.allegiance === 'good' ? "Good players cannot play fails." : ""}
             >
-              <ShieldAlert className="w-16 h-16 drop-shadow-md" /> 
+              {submitting && displayCard === 'fail' ? <Loader2 className="w-12 h-12 animate-spin" /> : <ShieldAlert className="w-16 h-16 drop-shadow-md" />}
               <span className="text-2xl uppercase tracking-widest">{t.fail}</span>
             </button>
           </div>

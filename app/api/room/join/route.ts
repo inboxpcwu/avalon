@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { createClient } from '@/utils/supabase/server';
+import { createAdminClient } from '@/utils/supabase/admin';
 
 export async function POST(req: Request) {
   const supabase = await createClient();
@@ -64,7 +65,6 @@ export async function POST(req: Request) {
 
   // If first player, set them as host using the admin client because only the host can update the room by RLS
   if (!room.host_id || count === 0) {
-    const { createAdminClient } = await import('@/utils/supabase/admin');
     const adminSupabase = createAdminClient();
     await adminSupabase
       .from('rooms')

@@ -1,8 +1,9 @@
 "use client";
 
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { getQuestSize } from '@/lib/game';
-import { Crown } from 'lucide-react';
+import { createClient } from '@/utils/supabase/client';
+import { Crown, Loader2 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { motion } from 'framer-motion';
 import { useLanguage } from "@/lib/i18n/LanguageProvider";
@@ -12,10 +13,28 @@ export default function TeamProposalUI({ room, quest, players, currentPlayer }: 
   const requiredCount = getQuestSize(players.length, room.current_quest);
   const [selected, setSelected] = useState<string[]>([]);
   const [loading, setLoading] = useState(false);
+  const [proposing, setProposing] = useState(false);
   const { t } = useLanguage();
+  const supabase = createClient();
+
+  useEffect(() => {
+    const interval = setInterval(async () => {
+      const { data: updatedQuest } = await supabase
+        .from('quests')
+        .select('*')
+        .eq('id', quest.id)
+        .single();
+      
+      if (updatedQuest && updatedQuest.status !== 'pending') {
+        window.location.reload();
+      }
+    }, 2000);
+
+    return () => clearInterval(interval);
+  }, [quest.id, supabase]);
 
   const toggleSelect = (id: string) => {
-    if (!isLeader) return;
+    if (!isLeader || proposing) return;
     if (selected.includes(id)) {
       setSelected(selected.filter(x => x !== id));
     } else {
@@ -24,16 +43,24 @@ export default function TeamProposalUI({ room, quest, players, currentPlayer }: 
   };
 
   const proposeTeam = async () => {
-    if (selected.length !== requiredCount) return;
-    setLoading(true);
-    const res = await fetch("/api/game/propose-team", {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ roomId: room.id, selectedPlayerIds: selected })
-    });
-    if (!res.ok) {
-        alert("Failed to propose team");
-        setLoading(false);
+    if (selected.length !== requiredCount || proposing) return;
+    
+    try {
+      setProposing(true);
+      const res = await fetch("/api/game/propose-team", {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ roomId: room.id, selectedPlayerIds: selected })
+      });
+      
+      if (!res.ok) {
+        const data = await res.json();
+        alert("Failed to propose team: " + (data.error || "Unknown error"));
+        setProposing(false);
+      }
+    } catch (err) {
+      alert("Failed to propose team. Please try again.");
+      setProposing(false);
     }
   };
 
@@ -52,7 +79,7 @@ export default function TeamProposalUI({ room, quest, players, currentPlayer }: 
               <div key={step} className={cn(
                 "w-6 h-6 rounded-full border-2",
                 room.rejection_count >= step ? "bg-red-600 border-red-500" : "bg-neutral-800 border-neutral-700",
-                step === 5 && "border-dashed border-red-900 !rounded border-2" 
+                step === 5 && "border-dashed border-red-900 rounded!"
               )} />
             ))}
           </div>
@@ -76,14 +103,15 @@ export default function TeamProposalUI({ room, quest, players, currentPlayer }: 
           const isSelected = selected.includes(p.id);
           return (
             <motion.div 
-               whileHover={isLeader ? { scale: 1.05 } : {}}
-               whileTap={isLeader ? { scale: 0.95 } : {}}
+               whileHover={isLeader && !proposing ? { scale: 1.05 } : {}}
+               whileTap={isLeader && !proposing ? { scale: 0.95 } : {}}
                key={p.id}
                onClick={() => toggleSelect(p.id)}
                className={cn(
                  "p-6 rounded-2xl border flex flex-col items-center justify-center gap-3 transition-all",
-                 isLeader && "cursor-pointer hover:border-red-500 hover:bg-neutral-800",
+                 isLeader && !proposing && "cursor-pointer hover:border-red-500 hover:bg-neutral-800",
                  !isLeader && "opacity-80",
+                 proposing && "opacity-80",
                  isSelected ? "bg-red-900/40 border-red-500 shadow-[0_0_20px_rgba(220,38,38,0.4)]" : "bg-neutral-950 border-neutral-800"
                )}
             >
@@ -98,12 +126,13 @@ export default function TeamProposalUI({ room, quest, players, currentPlayer }: 
       {isLeader && (
         <button
           onClick={proposeTeam}
-          disabled={selected.length !== requiredCount || loading}
-          className="w-full py-5 bg-red-600 hover:bg-red-500 disabled:opacity-50 disabled:bg-neutral-800 text-white font-black text-2xl tracking-widest uppercase rounded-2xl transition-all shadow-xl"
+          disabled={selected.length !== requiredCount || proposing}
+          className="w-full py-5 bg-red-600 hover:bg-red-500 disabled:opacity-50 disabled:bg-neutral-800 text-white font-black text-2xl tracking-widest uppercase rounded-2xl transition-all shadow-xl flex items-center justify-center gap-3"
         >
-          {loading ? "..." : `${t.proposeTeam} (${selected.length}/${requiredCount})`}
+          {proposing && <Loader2 className="w-6 h-6 animate-spin" />}
+          {proposing ? "Proposing..." : `${t.proposeTeam} (${selected.length}/${requiredCount})`}
         </button>
       )}
     </motion.div>
-  )
+  );
 }
